@@ -68,6 +68,12 @@ the weekly stats report.
   stateless time window.
 - A skipped or failed run leaves a gap: jobs posted in that window are never reported.
   Acceptable; the next window still catches fresh posts, which are the ones worth bidding.
+- Upwork rate limit (found Dec 1 2026): about 12 find_jobs calls per minute
+  (`SENSITIVE_RATE_LIMIT_EXCEEDED`). Make searches one at a time with ~5 s between them;
+  on the error, wait 10 s and retry once. No daily cap.
+- Cloud setup traps (Dec 1 2026): the environment's network allowlist must include
+  `api.telegram.org`, and the Upwork connector's `find_jobs` must be "Always allow", or
+  unattended runs can't see it.
 - `JOB_BROWSE_COOLDOWN` / 403 on `find_jobs get`: stop opening jobs, judge from search rows.
 - Empty feed: send nothing.
 - Telegram fails (e.g. cloud network blocks api.telegram.org): the run fails explicitly and says so in its final output.
