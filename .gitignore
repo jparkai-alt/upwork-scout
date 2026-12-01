@@ -1,0 +1,18 @@
+# Whitelist: this folder holds client work and secrets. Only the Upwork Scout code is
+# tracked (for the cloud routine). Everything else stays local.
+/*
+!/.gitignore
+!/tools/
+!/plans/
+!/requirements.txt
+
+# Never commit secrets or generated files, even inside tracked folders.
+.env
+credentials.json
+token.json
+upwork_token.json
+.tmp/
+__pycache__/
+*.pyc
+venv/
+.venv/
