@@ -18,17 +18,21 @@ Commands (run from the Upwork/ folder with the project venv):
 Known limits handled here:
 - Telegram caps one message at 4,096 characters -> long text is split on line breaks.
 - 429 "Too Many Requests" -> wait `retry_after` seconds and retry (max 3 tries).
+- Uses only the Python standard library, so it runs anywhere with no pip install.
 - Messages are sent as plain text by default. Job titles and cover letters are full of
   characters (_ * [ ] etc.) that break Telegram's Markdown parser, and a parse error
   drops the whole message. Plain text never fails that way.
 """
 
+import json
 import os
 import sys
 import time
+import urllib.error
+import urllib.request
 
-import requests
-from dotenv import load_dotenv
+# Standard library only: the cloud routine's sandbox had no `requests` and its pip
+# installed into a different interpreter (Dec 1 2026). No third-party imports here.
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # Upwork/
 ENV_PATH = os.path.join(_ROOT, ".env")
@@ -38,9 +42,22 @@ MAX_TRIES = 3
 
 
 # ---------------------------------------------------------------- config
+def _load_env_file() -> None:
+    """Minimal .env reader: KEY=value lines; real environment variables always win."""
+    if not os.path.exists(ENV_PATH):
+        return
+    with open(ENV_PATH, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
 def _config(require_chat: bool = True) -> dict:
     """Read token/chat id from the environment or .env; fail explicitly if missing."""
-    load_dotenv(ENV_PATH, override=False)  # real env vars (cloud) win over .env
+    _load_env_file()  # real env vars (cloud) win over .env
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token:
@@ -53,16 +70,24 @@ def _config(require_chat: bool = True) -> dict:
 def _call(token: str, method: str, payload: dict) -> dict:
     """POST one Bot API method with 429 retry. Raises on any non-ok response."""
     url = API.format(token=token, method=method)
+    body = json.dumps(payload).encode("utf-8")
     for attempt in range(1, MAX_TRIES + 1):
-        resp = requests.post(url, json=payload, timeout=30)
-        data = resp.json() if resp.content else {}
-        if resp.status_code == 429 and attempt < MAX_TRIES:
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                status, raw = resp.status, resp.read()
+        except urllib.error.HTTPError as err:   # Telegram returns JSON bodies on 4xx too
+            status, raw = err.code, err.read()
+        except urllib.error.URLError as err:    # DNS / blocked network: say so, no token
+            raise RuntimeError(f"Telegram {method} unreachable: {err.reason}") from None
+        data = json.loads(raw) if raw else {}
+        if status == 429 and attempt < MAX_TRIES:
             wait = int(data.get("parameters", {}).get("retry_after", 5))
             time.sleep(wait)
             continue
         if not data.get("ok"):
             # Never include the token in the error: only method + Telegram's description.
-            raise RuntimeError(f"Telegram {method} failed ({resp.status_code}): {data.get('description')}")
+            raise RuntimeError(f"Telegram {method} failed ({status}): {data.get('description')}")
         return data
     raise RuntimeError(f"Telegram {method} failed after {MAX_TRIES} tries")
 
